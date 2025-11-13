@@ -26,10 +26,17 @@ MY_OPTIONS="+ssse3,+sse4.2,+popcnt,+aes,+xsave,+xsaveopt"
 # This script works for Big Sur, Catalina, Mojave, and High Sierra. Tested with
 # macOS 10.15.6, macOS 10.14.6, and macOS 10.13.6.
 
-ALLOCATED_RAM="4096" # MiB
-CPU_SOCKETS="1"
-CPU_CORES="2"
-CPU_THREADS="4"
+# You can override these defaults via environment variables. Example:
+#   ALLOCATED_RAM=16384 CPU_CORES=6 CPU_THREADS=6 ./OpenCore-Boot.sh
+# Defaults chosen here are conservative but higher than before to improve
+# responsiveness on modern hosts.
+ALLOCATED_RAM="${ALLOCATED_RAM:-8192}" # MiB (default 8GB)
+CPU_SOCKETS="${CPU_SOCKETS:-1}"
+CPU_CORES="${CPU_CORES:-4}"            # physical cores
+# If CPU_THREADS not set, default to equal to cores (safe); set to 2x cores
+# if you want to advertise hyperthreading explicitly (only do that if your
+# host supports it).
+CPU_THREADS="${CPU_THREADS:-$CPU_CORES}"
 
 REPO_PATH="."
 OVMF_DIR="."
@@ -71,6 +78,14 @@ else
 fi
 
 # shellcheck disable=SC2054
+args=(
+  -enable-kvm -m "$ALLOCATED_RAM" $CPU_ARG
+)
+
+# Print configuration so it's obvious what qemu will be launched with.
+echo "Starting QEMU: RAM=${ALLOCATED_RAM} MiB, cores=${CPU_CORES}, threads=${CPU_THREADS}, cpu_arg=${CPU_ARG}"
+
+# Rebuild args with SMP after we printed (keeps declaration close to usage)
 args=(
   -enable-kvm -m "$ALLOCATED_RAM" $CPU_ARG
   -machine q35
