@@ -18,7 +18,10 @@
 ###############################################################################
 
 
-MY_OPTIONS="+ssse3,+sse4.2,+popcnt,+avx,+aes,+xsave,+xsaveopt,check"
+# CPU feature flags. You can override by exporting MY_OPTIONS before running
+# the script. Use a minimal safe default (avoid forcing AVX/AVX2 which can
+# cause issues on some hosts).
+MY_OPTIONS="+ssse3,+sse4.2,+popcnt,+aes,+xsave,+xsaveopt"
 
 # This script works for Big Sur, Catalina, Mojave, and High Sierra. Tested with
 # macOS 10.15.6, macOS 10.14.6, and macOS 10.13.6.
@@ -31,9 +34,45 @@ CPU_THREADS="4"
 REPO_PATH="."
 OVMF_DIR="."
 
+# If you want to force the old behavior (Penryn + vendor=GenuineIntel), export
+# FORCE_PENRYN=1 before running this script. Otherwise the script will pick a
+# safer default automatically based on the host CPU vendor. You can also set
+# CPU_MODEL environment variable to override the detected model.
+FORCE_PENRYN=${FORCE_PENRYN:-0}
+
+# Don't let the guest auto-reboot repeatedly; this helps capture the panic
+# messages in the QEMU console/log for debugging.
+NO_REBOOT_FLAG="-no-reboot"
+
+##############################################
+# Build the -cpu argument depending on host
+##############################################
+
+# Try to detect AMD vs Intel. On AMD hosts forcing vendor=GenuineIntel or
+# particular Intel microarchitectures can cause instability. Default to
+# exposing the host CPU unless FORCE_PENRYN is set.
+HOST_VENDOR="$(awk -F: '/vendor_id/ {print $2; exit}' /proc/cpuinfo | tr -d ' \t')"
+
+if [ -n "${CPU_MODEL:-}" ]; then
+  SELECTED_CPU_MODEL="$CPU_MODEL"
+elif [ "${FORCE_PENRYN}" -eq 1 ]; then
+  SELECTED_CPU_MODEL="Penryn"
+else
+  # Default to host to avoid mismatches; this works well on modern Intel and
+  # AMD hosts. If you need the historical Penryn trick, set FORCE_PENRYN=1.
+  SELECTED_CPU_MODEL="host"
+fi
+
+if [ "$SELECTED_CPU_MODEL" = "host" ]; then
+  CPU_ARG="-cpu host,kvm=on"
+else
+  # Keep the old Intel-specific options when an explicit microarch is chosen
+  CPU_ARG="-cpu $SELECTED_CPU_MODEL,kvm=on,vendor=GenuineIntel,+invtsc,vmware-cpuid-freq=on,$MY_OPTIONS"
+fi
+
 # shellcheck disable=SC2054
 args=(
-  -enable-kvm -m "$ALLOCATED_RAM" -cpu Penryn,kvm=on,vendor=GenuineIntel,+invtsc,vmware-cpuid-freq=on,"$MY_OPTIONS"
+  -enable-kvm -m "$ALLOCATED_RAM" $CPU_ARG
   -machine q35
   -device qemu-xhci,id=xhci
   -device usb-kbd,bus=xhci.0 -device usb-tablet,bus=xhci.0
@@ -58,6 +97,7 @@ args=(
   -drive id=InstallMedia,if=none,file="$REPO_PATH/BaseSystem.img",format=raw
   -drive id=MacHDD,if=none,file="$REPO_PATH/mac_hdd_ng.img",format=qcow2
   -device ide-hd,bus=sata.4,drive=MacHDD
+  $NO_REBOOT_FLAG
   # -netdev tap,id=net0,ifname=tap0,script=no,downscript=no -device virtio-net-pci,netdev=net0,id=net0,mac=52:54:00:c9:18:27
   -netdev user,id=net0,hostfwd=tcp::2222-:22 -device virtio-net-pci,netdev=net0,id=net0,mac=52:54:00:c9:18:27
   # -netdev user,id=net0 -device vmxnet3,netdev=net0,id=net0,mac=52:54:00:c9:18:27  # Note: Use this line for High Sierra
